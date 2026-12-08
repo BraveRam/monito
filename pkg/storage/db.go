@@ -524,7 +524,60 @@ func (s *Storage) GetExternalAppHistory(appKey string, days int) ([]AppHistoryPo
 	return s.getAppHistory(appKey, days, true)
 }
 
+// GetDayHistory returns total daily usage across all applications over the past N days.
+func (s *Storage) GetDayHistory(days int) ([]AppHistoryPoint, error) {
+	return s.getDayHistory(days, false)
+}
+
+// GetExternalDayHistory returns total daily external usage across all applications over the past N days.
+func (s *Storage) GetExternalDayHistory(days int) ([]AppHistoryPoint, error) {
+	return s.getDayHistory(days, true)
+}
+
+func (s *Storage) getDayHistory(days int, externalOnly bool) ([]AppHistoryPoint, error) {
+	if days < 1 || days > 366 {
+		return nil, fmt.Errorf("days must be between 1 and 366")
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	today := time.Now().In(time.Local)
+	cutoff := today.AddDate(0, 0, 1-days).Format("2006-01-02")
+	query := `
+		SELECT
+			day_date,
+			SUM(bytes_in),
+			SUM(bytes_out)
+		FROM traffic_daily
+		WHERE day_date >= ? AND day_date <= ? AND (? = 0 OR category = 2)
+		GROUP BY day_date
+		ORDER BY day_date DESC
+		LIMIT ?
+	`
+	rows, err := s.db.Query(query, cutoff, today.Format("2006-01-02"), externalOnly, days)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var history []AppHistoryPoint
+	for rows.Next() {
+		var pt AppHistoryPoint
+		if err := rows.Scan(&pt.Date, &pt.BytesIn, &pt.BytesOut); err != nil {
+			return nil, err
+		}
+		pt.TotalBytes = pt.BytesIn + pt.BytesOut
+		history = append(history, pt)
+	}
+	return history, rows.Err()
+}
+
 func (s *Storage) getAppHistory(appKey string, days int, externalOnly bool) ([]AppHistoryPoint, error) {
+	if days < 1 || days > 366 {
+		return nil, fmt.Errorf("days must be between 1 and 366")
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -544,9 +597,6 @@ func (s *Storage) getAppHistory(appKey string, days int, externalOnly bool) ([]A
 		ORDER BY d.day_date DESC
 		LIMIT ?
 	`
-	if days < 1 || days > 365 {
-		return nil, fmt.Errorf("days must be between 1 and 365")
-	}
 	today := time.Now().In(time.Local)
 	cutoff := today.AddDate(0, 0, 1-days).Format("2006-01-02")
 	rows, err := s.db.Query(query, appKey, appKey, cutoff, today.Format("2006-01-02"), externalOnly, days)

@@ -236,23 +236,27 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	}
 
 	appKey := r.URL.Query().Get("app")
-	if appKey == "" {
-		http.Error(w, `{"error":"app parameter is required"}`, http.StatusBadRequest)
-		return
-	}
 
 	daysStr := r.URL.Query().Get("days")
 	days := 7
 	if daysStr != "" {
-		if d, err := strconv.Atoi(daysStr); err == nil && d > 0 && d <= 365 {
+		if d, err := strconv.Atoi(daysStr); err == nil && d > 0 && d <= 366 {
 			days = d
 		} else {
-			http.Error(w, `{"error":"days must be an integer between 1 and 365"}`, http.StatusBadRequest)
+			http.Error(w, `{"error":"days must be an integer between 1 and 366"}`, http.StatusBadRequest)
 			return
 		}
 	}
 
-	pts, err := s.store.GetExternalAppHistory(appKey, days)
+	var (
+		pts []storage.AppHistoryPoint
+		err error
+	)
+	if appKey == "" {
+		pts, err = s.store.GetExternalDayHistory(days)
+	} else {
+		pts, err = s.store.GetExternalAppHistory(appKey, days)
+	}
 	if err != nil {
 		http.Error(w, fmt.Sprintf(`{"error":"failed to get history: %s"}`, err.Error()), http.StatusInternalServerError)
 		return

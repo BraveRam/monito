@@ -151,11 +151,13 @@ func (c *Client) GetApps(date string, sort string, filter string) ([]AppUsageRes
 	return apps, err
 }
 
-// GetHistory retrieves history points for an application
+// GetHistory retrieves history points for an application or all applications when appKey is empty.
 func (c *Client) GetHistory(appKey string, days int) ([]storage.AppHistoryPoint, error) {
 	var pts []storage.AppHistoryPoint
-	endpoint := fmt.Sprintf("/api/v1/history?app=%s&days=%s",
-		url.QueryEscape(appKey), strconv.Itoa(days))
+	endpoint := fmt.Sprintf("/api/v1/history?days=%s", strconv.Itoa(days))
+	if appKey != "" {
+		endpoint += "&app=" + url.QueryEscape(appKey)
+	}
 	err := c.get(endpoint, &pts)
 	return pts, err
 }

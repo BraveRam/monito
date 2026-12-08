@@ -136,6 +136,27 @@ func TestAPIServerAndClient(t *testing.T) {
 	if err == nil {
 		t.Error("expected error for invalid date, got nil")
 	}
+
+	// Test system-wide history without app parameter (30 days and 6 months)
+	hist30, err := client.GetHistory("", 30)
+	if err != nil {
+		t.Fatalf("GetHistory(\"\", 30) failed: %v", err)
+	}
+	if len(hist30) != 1 || hist30[0].BytesIn != 4096 {
+		t.Fatalf("unexpected hist30: %+v", hist30)
+	}
+
+	hist6m, err := client.GetHistory("", 183)
+	if err != nil {
+		t.Fatalf("GetHistory(\"\", 183) failed: %v", err)
+	}
+	if len(hist6m) != 1 {
+		t.Fatalf("unexpected hist6m: %+v", hist6m)
+	}
+
+	if _, err := client.GetHistory("", 400); err == nil {
+		t.Error("expected error for days > 366, got nil")
+	}
 }
 
 func TestDefaultSocketMatchesSystemService(t *testing.T) {

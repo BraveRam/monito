@@ -193,6 +193,54 @@ func TestHistoryWindowAndTrafficCategories(t *testing.T) {
 	}
 }
 
+func TestAllAppsDayHistoryAndSixMonths(t *testing.T) {
+	store, err := NewStorage(filepath.Join(t.TempDir(), "all_history.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	appA := &identity.AppIdentity{AppKey: "exec:/usr/bin/curl", DisplayName: "curl"}
+	appB := &identity.AppIdentity{AppKey: "flatpak:org.mozilla.firefox", DisplayName: "Firefox"}
+	now := time.Now().In(time.Local)
+
+	records := []IngestionRecord{
+		{Identity: appA, Category: 2, BytesIn: 100, BytesOut: 50, ObservedAt: now},
+		{Identity: appB, Category: 2, BytesIn: 200, BytesOut: 100, ObservedAt: now},
+		{Identity: appA, Category: 1, BytesIn: 999, ObservedAt: now}, // private: excluded from external
+		{Identity: appA, Category: 2, BytesIn: 300, ObservedAt: now.AddDate(0, 0, -20)},
+		{Identity: appB, Category: 2, BytesIn: 400, ObservedAt: now.AddDate(0, 0, -170)},
+		{Identity: appA, Category: 2, BytesIn: 500, ObservedAt: now.AddDate(0, 0, -200)},
+	}
+	if err := store.RecordUsage(records, time.Local); err != nil {
+		t.Fatal(err)
+	}
+
+	ext30, err := store.GetExternalDayHistory(30)
+	if err != nil {
+		t.Fatalf("GetExternalDayHistory(30): %v", err)
+	}
+	if len(ext30) != 2 || ext30[0].TotalBytes != 450 || ext30[1].TotalBytes != 300 {
+		t.Fatalf("ext30=%+v", ext30)
+	}
+
+	all30, err := store.GetDayHistory(30)
+	if err != nil {
+		t.Fatalf("GetDayHistory(30): %v", err)
+	}
+	if len(all30) != 2 || all30[0].TotalBytes != 1449 {
+		t.Fatalf("all30=%+v", all30)
+	}
+
+	ext6m, err := store.GetExternalDayHistory(183)
+	if err != nil {
+		t.Fatalf("GetExternalDayHistory(183): %v", err)
+	}
+	if len(ext6m) != 3 || ext6m[2].TotalBytes != 400 {
+		t.Fatalf("ext6m=%+v", ext6m)
+	}
+}
+
 func TestAliasGroupingPreservesTotalsHistoryAndAmbiguity(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "aliases.db")
 	store, err := NewStorage(path)

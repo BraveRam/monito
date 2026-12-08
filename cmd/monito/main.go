@@ -58,16 +58,24 @@ func main() {
 	case "history":
 		fs := flag.NewFlagSet("history", flag.ExitOnError)
 		socket := fs.String("socket", api.DefaultSocketPath(), "Path to collector socket")
-		app := fs.String("app", "", "Application key (required, e.g. 'exec:/usr/bin/curl')")
-		days := fs.Int("days", 7, "Number of past days to query")
+		app := fs.String("app", "", "Application key (optional, e.g. 'exec:/usr/bin/curl')")
+		days := fs.Int("days", 7, "Number of past days to query (1-366)")
+		months := fs.Int("months", 0, "Number of past months to query (1-12, e.g. 6)")
 		asJSON := fs.Bool("json", false, "Output results as JSON")
 		_ = fs.Parse(args)
-		if *app == "" {
-			fmt.Fprintln(os.Stderr, "Error: --app flag is required for history command.")
+		daysSet := false
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "days" {
+				daysSet = true
+			}
+		})
+		queryDays, err := resolveHistoryDays(*days, *months, daysSet)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			fs.Usage()
 			os.Exit(1)
 		}
-		runHistory(*socket, *app, *days, *asJSON)
+		runHistory(*socket, *app, queryDays, *months, *asJSON)
 
 	case "live":
 		fs := flag.NewFlagSet("live", flag.ExitOnError)
@@ -114,7 +122,7 @@ Commands:
   tui                              Launch interactive Terminal User Interface (TUI)
   today [--json]                   Show today's upload, download, and category totals
   apps [--sort=...] [--filter=...] List ranked applications for the given day
-  history --app <key> [--days=7]   Show usage history for a specific application
+  history [--app <key>] [--days=7 | --months=6]  Show daily usage history (all apps or one app)
   live [--json]                    Stream live upload and download rates
   status [--json]                  Show background collector health and diagnostics
   doctor [--json]                  Inspect system environment, eBPF, and capabilities
@@ -129,6 +137,8 @@ Examples:
   monito today
   monito apps --sort=rate
   monito apps --filter=firefox --json
+  monito history --days=30
+  monito history --months=6
   monito history --app=flatpak:org.mozilla.firefox --days=14
   monito live
   monito status
@@ -207,7 +217,33 @@ func runApps(socketPath, date, sort, filter string, asJSON bool) {
 	_ = w.Flush()
 }
 
-func runHistory(socketPath, appKey string, days int, asJSON bool) {
+func resolveHistoryDays(days, months int, daysSet bool) (int, error) {
+	if months < 0 || months > 12 {
+		return 0, fmt.Errorf("--months must be between 1 and 12")
+	}
+	if months > 0 {
+		if daysSet {
+			return 0, fmt.Errorf("cannot specify both --days and --months")
+		}
+		return monthsToDays(time.Now().In(time.Local), months), nil
+	}
+	if days < 1 || days > 366 {
+		return 0, fmt.Errorf("--days must be between 1 and 366")
+	}
+	return days, nil
+}
+
+func monthsToDays(now time.Time, months int) int {
+	end := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	start := end.AddDate(0, -months, 0)
+	days := int(end.Sub(start).Hours()/24) + 1
+	if days > 366 {
+		return 366
+	}
+	return days
+}
+
+func runHistory(socketPath, appKey string, days, months int, asJSON bool) {
 	client := api.NewClient(socketPath)
 	pts, err := client.GetHistory(appKey, days)
 	if err != nil {
@@ -220,20 +256,45 @@ func runHistory(socketPath, appKey string, days int, asJSON bool) {
 		return
 	}
 
-	fmt.Printf("=== Usage History for %s (Past %d Days) ===\n", appKey, days)
+	target := "All Applications"
+	if appKey != "" {
+		target = appKey
+	}
+	if months > 0 {
+		fmt.Printf("=== Usage History for %s (Past %d Months / %d Days) ===\n", target, months, days)
+	} else {
+		fmt.Printf("=== Usage History for %s (Past %d Days) ===\n", target, days)
+	}
 	if len(pts) == 0 {
-		fmt.Println("No history records found for this application.")
+		if appKey == "" {
+			fmt.Println("No history records found.")
+		} else {
+			fmt.Println("No history records found for this application.")
+		}
 		return
 	}
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
 	fmt.Fprintf(w, "DATE\tDOWNLOAD\tUPLOAD\tTOTAL\n")
+	var sumIn, sumOut, sumTotal int64
 	for _, pt := range pts {
+		sumIn += pt.BytesIn
+		sumOut += pt.BytesOut
+		sumTotal += pt.TotalBytes
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n",
 			pt.Date,
 			util.FormatBytes(pt.BytesIn),
 			util.FormatBytes(pt.BytesOut),
 			util.FormatBytes(pt.TotalBytes),
+		)
+	}
+	if len(pts) > 1 {
+		fmt.Fprintf(w, "----\t--------\t------\t-----\n")
+		fmt.Fprintf(w, "TOTAL (%d days)\t%s\t%s\t%s\n",
+			len(pts),
+			util.FormatBytes(sumIn),
+			util.FormatBytes(sumOut),
+			util.FormatBytes(sumTotal),
 		)
 	}
 	_ = w.Flush()
